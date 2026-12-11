@@ -119,6 +119,13 @@ pub struct RawFrameData {
     /// the source declares moves these rectangles along with the pixels, and a
     /// correction found by checking the pixels, or set by hand, doesn't.
     pub damage: Vec<DamageRect>,
+    /// A cursor-only update: no pixels, just the pointer's position, hotspot and,
+    /// when it is new or being refreshed, its bitmap. A source whose capture
+    /// leaves the pointer out of the picture (and so has no SPA_META_Cursor to
+    /// give) sends these alongside its frames. The adapter forwards one as a frame
+    /// with no pixels and `meta.cursor_only_update` set, the same shape a
+    /// PipeWire cursor-only buffer takes, and never holds it back at the gate.
+    pub cursor: Option<crate::meta::CursorMeta>,
 }
 
 impl RawFrameData {
@@ -134,6 +141,7 @@ impl RawFrameData {
             format: None,
             monitor_index: None,
             damage: Vec::new(),
+            cursor: None,
         }
     }
 }

@@ -487,6 +487,36 @@ impl PipeWireThreadManager {
                             break;
                         }
                     };
+                    // A cursor-only update has no pixels: it isn't gated or paced and
+                    // doesn't count as a captured frame.
+                    if let Some(cursor) = raw.cursor {
+                        let mut flags = crate::frame::FrameFlags::new();
+                        flags.set_corrupted();
+                        let frame = VideoFrame {
+                            frame_id: frame_count,
+                            pts: frame_count * 33_333_333,
+                            dts: frame_count * 33_333_333,
+                            duration: 0,
+                            width: raw.width.unwrap_or(width),
+                            height: raw.height.unwrap_or(height),
+                            stride: 0,
+                            format: raw.format.unwrap_or(PixelFormat::BGRx),
+                            monitor_index: raw.monitor_index.unwrap_or(0),
+                            buffer: crate::frame::FrameBuffer::Memory(Arc::new(Vec::new())),
+                            capture_time: SystemTime::now(),
+                            damage_regions: Vec::new(),
+                            meta: crate::meta::BufferMeta {
+                                cursor: Some(cursor),
+                                cursor_only_update: true,
+                                ..crate::meta::BufferMeta::default()
+                            },
+                            flags,
+                        };
+                        if frame_tx.try_send(frame).is_err() {
+                            trace!("Direct frame adapter: cursor update dropped, downstream channel full");
+                        }
+                        continue;
+                    }
                     if gate_sampler.as_ref().is_some_and(|sampler| !sampler.admit(None)) {
                         continue;
                     }
@@ -2832,6 +2862,52 @@ mod tests {
             .expect("the adapter passes the frame on");
         assert!(whole.damage_regions.is_empty() && whole.meta.damage.is_empty());
         assert!(whole.has_significant_damage(1.0), "no damage reads as the whole frame");
+
+        manager.shutdown().expect("the adapter stops");
+    }
+
+    #[test]
+    fn a_direct_cursor_update_arrives_as_a_cursor_only_frame() {
+        use crate::frame::RawFrameData;
+        use crate::meta::{CursorBitmap, CursorMeta};
+
+        let (raw_tx, raw_rx) = std_mpsc::channel();
+        let mut manager = PipeWireThreadManager::new_direct(raw_rx, 64, 32);
+
+        let mut update = RawFrameData::new(Vec::new());
+        update.monitor_index = Some(7);
+        update.cursor = Some(CursorMeta {
+            id: 3,
+            position: (10, 20),
+            hotspot: (1, 2),
+            bitmap_offset: 0,
+            bitmap: Some(CursorBitmap {
+                format: crate::ffi::VideoFormat::BGRA.as_raw(),
+                width: 2,
+                height: 2,
+                stride: 8,
+                pixels: vec![255; 16],
+            }),
+        });
+        raw_tx.send(update).expect("the adapter is listening");
+        let frame = manager
+            .recv_frame_timeout(Duration::from_secs(5))
+            .expect("the adapter passes the cursor update on");
+        assert!(frame.meta.cursor_only_update);
+        assert!(frame.flags.is_corrupted(), "its (absent) pixels aren't content");
+        assert_eq!(frame.monitor_index, 7);
+        let cursor = frame.meta.cursor.expect("the cursor rides along");
+        assert_eq!((cursor.id, cursor.position, cursor.hotspot), (3, (10, 20), (1, 2)));
+        assert_eq!(cursor.bitmap.map(|b| (b.width, b.height)), Some((2, 2)));
+
+        // A picture after it still comes through as a normal frame.
+        raw_tx
+            .send(RawFrameData::new(vec![0; 64 * 32 * 4]))
+            .expect("the adapter is listening");
+        let picture = manager
+            .recv_frame_timeout(Duration::from_secs(5))
+            .expect("the adapter passes the frame on");
+        assert!(!picture.meta.cursor_only_update && picture.meta.cursor.is_none());
 
         manager.shutdown().expect("the adapter stops");
     }
