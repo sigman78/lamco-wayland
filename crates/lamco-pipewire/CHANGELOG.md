@@ -5,6 +5,19 @@ All notable changes to lamco-pipewire will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Cursor-only updates on the direct channel.** `RawFrameData::cursor` carries a pointer update
+  with no pixels from a source whose capture leaves the pointer out of the picture (and so has no
+  SPA_META_Cursor to give), e.g. one reading the compositor's `ext-image-copy-capture` pointer
+  cursor session. The direct adapter forwards it as a frame with `meta.cursor_only_update` set,
+  as a PipeWire cursor-only buffer arrives, ahead of the frame gate.
+
+### Changed
+- **Breaking:** `RawFrameData` has a new public field, so code that builds it with a struct
+  literal needs `cursor: None` (or `..`); `RawFrameData::new` is unaffected.
+
 ## [0.11.0] - 2026-12-06
 
 ### Added
