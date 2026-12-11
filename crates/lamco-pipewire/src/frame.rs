@@ -107,6 +107,10 @@ pub struct RawFrameData {
     /// (single-stream direct channels historically had none) -- the adapter
     /// falls back to `0`, which is also correct for that single-stream case.
     pub monitor_index: Option<u32>,
+    /// A cursor-only update: no pixels, just the pointer's position, hotspot and
+    /// (when it changed or is being refreshed) its bitmap. The adapter forwards it
+    /// as a frame with `meta.cursor_only_update` set, past the frame gate.
+    pub cursor: Option<crate::meta::CursorMeta>,
 }
 
 /// Video frame captured from PipeWire

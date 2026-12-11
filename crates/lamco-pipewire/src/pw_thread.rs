@@ -465,6 +465,37 @@ impl PipeWireThreadManager {
                             break;
                         }
                     };
+                    // Cursor-only updates carry no pixels: never gated or paced, and
+                    // they don't count as captured frames.
+                    if let Some(cursor) = raw.cursor {
+                        let mut flags = crate::frame::FrameFlags::new();
+                        flags.set_corrupted();
+                        let meta = crate::meta::BufferMeta {
+                            cursor: Some(cursor),
+                            cursor_only_update: true,
+                            ..Default::default()
+                        };
+                        let frame = VideoFrame {
+                            frame_id: frame_count,
+                            pts: frame_count * 33_333_333,
+                            dts: frame_count * 33_333_333,
+                            duration: 0,
+                            width: raw.width.unwrap_or(width),
+                            height: raw.height.unwrap_or(height),
+                            stride: 0,
+                            format: raw.format.unwrap_or(PixelFormat::BGRx),
+                            monitor_index: raw.monitor_index.unwrap_or(0),
+                            buffer: crate::frame::FrameBuffer::Memory(Arc::new(Vec::new())),
+                            capture_time: SystemTime::now(),
+                            damage_regions: vec![],
+                            meta,
+                            flags,
+                        };
+                        if frame_tx.try_send(frame).is_err() {
+                            trace!("Direct frame adapter: cursor update dropped (downstream full)");
+                        }
+                        continue;
+                    }
                     if gate_sampler.as_ref().is_some_and(|sampler| !sampler.admit(None)) {
                         continue;
                     }
